@@ -1,0 +1,151 @@
+version: '3.8'
+
+services:
+  postgres-quartz:
+    image: postgres:17-alpine
+    container_name: pg_quartz_perf_test
+    environment:
+      POSTGRES_USER: quartz_user
+      POSTGRES_PASSWORD: quartz_password
+      POSTGRES_DB: quartz_db
+    ports:
+      - "5432:5432"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quartz_user -d quartz_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    command: >
+      postgres 
+      -c max_connections=100
+      -c shared_buffers=64MB
+      -c work_mem=4MB
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+    volumes:
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+
+  app-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: quartz-performance:latest
+    container_name: quartz_app_1
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-quartz:5432/quartz_db
+      SPRING_DATASOURCE_USERNAME: quartz_user
+      SPRING_DATASOURCE_PASSWORD: quartz_password
+      SPRING_QUARTZ_JDBC_INITIALIZE_SCHEMA: always
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_JOBSTORE_ISCLUSTERED: "true"
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCEID: AUTO
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCENAME: quartz-cluster
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres-quartz:
+        condition: service_healthy
+
+  app-2:
+    image: quartz-performance:latest
+    container_name: quartz_app_2
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-quartz:5432/quartz_db
+      SPRING_DATASOURCE_USERNAME: quartz_user
+      SPRING_DATASOURCE_PASSWORD: quartz_password
+      SPRING_QUARTZ_JDBC_INITIALIZE_SCHEMA: never
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_JOBSTORE_ISCLUSTERED: "true"
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCEID: AUTO
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCENAME: quartz-cluster
+    ports:
+      - "8082:8080"
+    depends_on:
+      postgres-quartz:
+        condition: service_healthy
+      app-1:
+        condition: service_started
+
+  app-3:
+    image: quartz-performance:latest
+    container_name: quartz_app_3
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-quartz:5432/quartz_db
+      SPRING_DATASOURCE_USERNAME: quartz_user
+      SPRING_DATASOURCE_PASSWORD: quartz_password
+      SPRING_QUARTZ_JDBC_INITIALIZE_SCHEMA: never
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_JOBSTORE_ISCLUSTERED: "true"
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCEID: AUTO
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_SCHEDULER_INSTANCENAME: quartz-cluster
+    ports:
+      - "8083:8080"
+    depends_on:
+      postgres-quartz:
+        condition: service_healthy
+      app-1:
+        condition: service_started
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: quartz_nginx_lb
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      app-1:
+        condition: service_started
+      app-2:
+        condition: service_started
+      app-3:
+        condition: service_started
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: quartz_postgres_exporter
+    environment:
+      DATA_SOURCE_NAME: postgresql://quartz_user:quartz_password@postgres-quartz:5432/quartz_db?sslmode=disable
+    command:
+      - "--no-collector.stat_bgwriter"
+      - "--no-collector.stat_statements"
+      - "--extend.query-path=/etc/postgres_exporter/queries.yml"
+    ports:
+      - "9187:9187"
+    volumes:
+      - ./postgres/exporter/queries.yml:/etc/postgres_exporter/queries.yml:ro
+    depends_on:
+      postgres-quartz:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: quartz_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      postgres-exporter:
+        condition: service_started
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: quartz_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_LIVE_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_started

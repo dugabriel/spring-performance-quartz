@@ -1,0 +1,41 @@
+pg_stat_statements:
+  query: |
+    SELECT
+      d.datname,
+      s.queryid,
+      s.query,
+      s.calls,
+      s.mean_exec_time,
+      s.max_exec_time,
+      s.total_exec_time
+    FROM pg_stat_statements s
+    JOIN pg_database d ON d.oid = s.dbid
+    ORDER BY s.mean_exec_time DESC
+    LIMIT 20;
+  metrics:
+    - datname:
+        usage: "LABEL"
+    - queryid:
+        usage: "LABEL"
+    - query:
+        usage: "LABEL"
+    - calls:
+        usage: "COUNTER"
+    - mean_exec_time:
+        usage: "GAUGE"
+    - max_exec_time:
+        usage: "GAUGE"
+    - total_exec_time:
+        usage: "COUNTER"
+
+quartz_job_details:
+  query: |
+    SELECT
+      current_database() AS datname,
+      COUNT(*) AS job_count
+    FROM qrtz_job_details;
+  metrics:
+    - datname:
+        usage: "LABEL"
+    - job_count:
+        usage: "GAUGE"
